@@ -43,6 +43,12 @@ Single-phase incompressible transport uses `phi`.
 
 The upstream `Tutorials` directory is unchanged and targets OpenFOAM v1712.
 
+## Use of generative AI
+
+OpenAI Codex assisted with comparing the v2606 port against the upstream
+source, checking compilation and shared-library dependencies, and drafting
+this README.
+
 ## Credit and license
 
 Please cite B. E. Larsen and D. R. Fuhrman (2018),
