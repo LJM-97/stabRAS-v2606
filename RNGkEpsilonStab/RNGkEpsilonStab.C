@@ -26,6 +26,7 @@ License
 #include "RNGkEpsilonStab.H"
 #include "fvOptions.H"
 #include "bound.H"
+#include "stabRASFields.H"
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
@@ -36,10 +37,28 @@ namespace RASModels
 
 // * * * * * * * * * * * * Protected Member Functions  * * * * * * * * * * * //
 
+// Add code: Larsen and Fuhrman (2018), with the original model constants.
+template<class BasicTurbulenceModel>
+tmp<volScalarField> RNGkEpsilonStab<BasicTurbulenceModel>::limitedNut
+(
+    const volScalarField& p0,
+    const volScalarField& pOmega
+) const
+{
+    return Cmu_*sqr(k_)/max
+    (
+        epsilon_,
+        epsilon_*(lambda2_*1.2603*C2_/C1_*p0/(pOmega + pOmegaSmall_))
+    );
+}
+
+
+// Modified code: Apply the common limiter before wall and fvOptions corrections.
 template<class BasicTurbulenceModel>
 void RNGkEpsilonStab<BasicTurbulenceModel>::correctNut()
 {
-  this->nut_ = Cmu_*sqr(k_)/max(epsilon_,1.2603*lambda2_*C2_/C1_*2.0*magSqr(symm(fvc::grad(this->U_)))/(2.0*magSqr(skew(fvc::grad(this->U_)))+pOmegaSmall_)*epsilon_); //nut as suggested by Larsen and Fuhrman (2018);
+    const tmp<volTensorField> gradU = fvc::grad(this->U_);
+    this->nut_ = limitedNut(2*magSqr(symm(gradU())), 2*magSqr(skew(gradU())));
     this->nut_.correctBoundaryConditions();
     fv::options::New(this->mesh_).correct(this->nut_);
 
@@ -79,6 +98,7 @@ tmp<fvScalarMatrix> RNGkEpsilonStab<BasicTurbulenceModel>::epsilonSource() const
 
 // * * * * * * * * * * * * * * * * Constructors  * * * * * * * * * * * * * * //
 
+// Modified code: Use v2606 dictionary access and flux-based field groups.
 template<class BasicTurbulenceModel>
 RNGkEpsilonStab<BasicTurbulenceModel>::RNGkEpsilonStab
 (
@@ -106,7 +126,7 @@ RNGkEpsilonStab<BasicTurbulenceModel>::RNGkEpsilonStab
 
     Cmu_
     (
-        dimensioned<scalar>::lookupOrAddToDict
+        dimensioned<scalar>::getOrAddToDict
         (
             "Cmu",
             this->coeffDict_,
@@ -115,7 +135,7 @@ RNGkEpsilonStab<BasicTurbulenceModel>::RNGkEpsilonStab
     ),
     C1_
     (
-        dimensioned<scalar>::lookupOrAddToDict
+        dimensioned<scalar>::getOrAddToDict
         (
             "C1",
             this->coeffDict_,
@@ -124,7 +144,7 @@ RNGkEpsilonStab<BasicTurbulenceModel>::RNGkEpsilonStab
     ),
     C2_
     (
-        dimensioned<scalar>::lookupOrAddToDict
+        dimensioned<scalar>::getOrAddToDict
         (
             "C2",
             this->coeffDict_,
@@ -133,7 +153,7 @@ RNGkEpsilonStab<BasicTurbulenceModel>::RNGkEpsilonStab
     ),
     C3_
     (
-        dimensioned<scalar>::lookupOrAddToDict
+        dimensioned<scalar>::getOrAddToDict
         (
             "C3",
             this->coeffDict_,
@@ -142,7 +162,7 @@ RNGkEpsilonStab<BasicTurbulenceModel>::RNGkEpsilonStab
     ),
     sigmak_
     (
-        dimensioned<scalar>::lookupOrAddToDict
+        dimensioned<scalar>::getOrAddToDict
         (
             "sigmak",
             this->coeffDict_,
@@ -151,7 +171,7 @@ RNGkEpsilonStab<BasicTurbulenceModel>::RNGkEpsilonStab
     ),
     sigmaEps_
     (
-        dimensioned<scalar>::lookupOrAddToDict
+        dimensioned<scalar>::getOrAddToDict
         (
             "sigmaEps",
             this->coeffDict_,
@@ -160,7 +180,7 @@ RNGkEpsilonStab<BasicTurbulenceModel>::RNGkEpsilonStab
     ),
     eta0_
     (
-        dimensioned<scalar>::lookupOrAddToDict
+        dimensioned<scalar>::getOrAddToDict
         (
             "eta0",
             this->coeffDict_,
@@ -169,25 +189,25 @@ RNGkEpsilonStab<BasicTurbulenceModel>::RNGkEpsilonStab
     ),
     beta_
     (
-        dimensioned<scalar>::lookupOrAddToDict
+        dimensioned<scalar>::getOrAddToDict
         (
             "beta",
             this->coeffDict_,
             0.012
         )
     ),
- alphaBS_ //Coefficient for the buoyancy production
+    alphaBS_ // Buoyancy production coefficient
     (
-        dimensioned<scalar>::lookupOrAddToDict
+        dimensioned<scalar>::getOrAddToDict
         (
             "alphaBS",
             this->coeffDict_,
             1.36
         )
     ),
-    lambda2_ //New limiter suggested by Larsen and Fuhrman 2018
+    lambda2_ // Larsen and Fuhrman (2018)
     (
-        dimensioned<scalar>::lookupOrAddToDict
+        dimensioned<scalar>::getOrAddToDict
         (
             "lambda2",
             this->coeffDict_,
@@ -199,7 +219,7 @@ RNGkEpsilonStab<BasicTurbulenceModel>::RNGkEpsilonStab
     (
         IOobject
         (
-            IOobject::groupName("k", U.group()),
+            IOobject::groupName("k", alphaRhoPhi.group()),
             this->runTime_.timeName(),
             this->mesh_,
             IOobject::MUST_READ,
@@ -211,25 +231,14 @@ RNGkEpsilonStab<BasicTurbulenceModel>::RNGkEpsilonStab
     (
         IOobject
         (
-            IOobject::groupName("epsilon", U.group()),
+            IOobject::groupName("epsilon", alphaRhoPhi.group()),
             this->runTime_.timeName(),
             this->mesh_,
             IOobject::MUST_READ,
             IOobject::AUTO_WRITE
         ),
         this->mesh_
-     ),
-   gField_ //Needed for the buoyancy production term
-(
-IOobject
-(
-"g",
-this->db().time().constant(),
-this->db(),
-IOobject::MUST_READ,
-IOobject::NO_WRITE
-)
- )
+    )
 {
     bound(k_, this->kMin_);
     bound(epsilon_, this->epsilonMin_);
@@ -243,6 +252,7 @@ IOobject::NO_WRITE
 
 // * * * * * * * * * * * * * * * Member Functions  * * * * * * * * * * * * * //
 
+// Modified code: Reload the stabilization coefficients with the RAS dictionary.
 template<class BasicTurbulenceModel>
 bool RNGkEpsilonStab<BasicTurbulenceModel>::read()
 {
@@ -256,8 +266,8 @@ bool RNGkEpsilonStab<BasicTurbulenceModel>::read()
         sigmaEps_.readIfPresent(this->coeffDict());
         eta0_.readIfPresent(this->coeffDict());
         beta_.readIfPresent(this->coeffDict());
-	alphaBS_.readIfPresent(this->coeffDict());
-	lambda2_.readIfPresent(this->coeffDict());
+        alphaBS_.readIfPresent(this->coeffDict());
+        lambda2_.readIfPresent(this->coeffDict());
 
         return true;
     }
@@ -268,6 +278,7 @@ bool RNGkEpsilonStab<BasicTurbulenceModel>::read()
 }
 
 
+// Modified code: Use v2606 coupled boundaries and one consistent production viscosity.
 template<class BasicTurbulenceModel>
 void RNGkEpsilonStab<BasicTurbulenceModel>::correct()
 {
@@ -277,67 +288,56 @@ void RNGkEpsilonStab<BasicTurbulenceModel>::correct()
     }
 
     // Local references
-     const alphaField& alpha = this->alpha_;
-    // const rhoField& rho = this->rho_;
-    //const surfaceScalarField& alphaRhoPhi = this->alphaRhoPhi_;
+    // Modified code: Use the turbulence wrapper density and flux so uniform and
+    // variable-density registrations keep their native source dimensions.
+    const alphaField& alpha = this->alpha_;
+    const rhoField& rho = this->rho_;
+    const surfaceScalarField& alphaRhoPhi = this->alphaRhoPhi_;
     const volVectorField& U = this->U_;
- const volScalarField& rho1 = U.db().objectRegistry::lookupObject<volScalarField>("rho");
-const surfaceScalarField& rhoPhi = U.db().objectRegistry::lookupObject<surfaceScalarField>("rhoPhi");
-// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
-// Include density and buoyancy production term. Implemented by Bjarke Eltard Larsen 18-07-2018
-
-    // Calculate the Brunt-Vaisala frequency
- volScalarField N2 = gField_&fvc::grad(rho1)/rho1;
-
-// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
-// Calculate eddy viscosity using the stabilizing approach described in Larsen and Fuhrman (2018)
-
- volScalarField p0 = 2.0*magSqr(symm(fvc::grad(U))); // 2S_ij S_ij
- volScalarField pOmega= 2.0*magSqr(skew(fvc::grad(U))); // 2 Omega_ij Omega_ij
-
- volScalarField epsilonTilde = max(epsilon_,1.2603*lambda2_*C2_/C1_*p0*epsilon_/(pOmega+pOmegaSmall_)); 
-
-  volScalarField nut  = Cmu_*sqr(k_)/epsilonTilde;
-
-
-// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
-
-  //  volScalarField& nut = this->nut_;
     fv::options& fvOptions(fv::options::New(this->mesh_));
 
     eddyViscosity<RASModel<BasicTurbulenceModel>>::correct();
 
-    volScalarField divU(fvc::div(fvc::absolute(this->phi(), U)));
+    const volScalarField N2(stabRAS::buoyancyFrequencySqr(this->mesh_, alphaBS_));
+    const volScalarField::Internal divU
+    (
+        fvc::div(fvc::absolute(this->phi(), U))().v()
+    );
 
     tmp<volTensorField> tgradU = fvc::grad(U);
-    volScalarField S2((tgradU() && dev(twoSymm(tgradU()))));
+    const volScalarField p0(2*magSqr(symm(tgradU())));
+    const volScalarField pOmega(2*magSqr(skew(tgradU())));
+    const volScalarField nut(limitedNut(p0, pOmega));
+    const volScalarField::Internal GbyNu
+    (
+        tgradU().v() && devTwoSymm(tgradU().v())
+    );
+    volScalarField::Internal G(this->GName(), nut.v()*GbyNu);
     tgradU.clear();
 
-    volScalarField G(this->GName(), nut*S2);
-
-    volScalarField eta(sqrt(mag(S2))*k_/epsilon_);
-    volScalarField eta3(eta*sqr(eta));
-
-    volScalarField R
+    const volScalarField::Internal eta(sqrt(mag(GbyNu))*k_()/epsilon_());
+    const volScalarField::Internal R
     (
-        ((eta*(-eta/eta0_ + scalar(1)))/(beta_*eta3 + scalar(1)))
+        eta*(scalar(1) - eta/eta0_)/(beta_*pow3(eta) + scalar(1))
     );
 
     // Update epsilon and G at the wall
     epsilon_.boundaryFieldRef().updateCoeffs();
+    epsilon_.boundaryFieldRef().template evaluateCoupled<coupledFvPatch>();
 
     // Dissipation equation
     tmp<fvScalarMatrix> epsEqn
     (
-        fvm::ddt(alpha, rho1, epsilon_)
-      + fvm::div(rhoPhi, epsilon_)
-      - fvm::laplacian(alpha*rho1*DepsilonEff(), epsilon_)
+        fvm::ddt(alpha, rho, epsilon_)
+      + fvm::div(alphaRhoPhi, epsilon_)
+      - fvm::laplacian(alpha*rho*DepsilonEff(), epsilon_)
      ==
-        (C1_ - R)*alpha*rho1*Cmu_*k_*p0
-      - fvm::SuSp(((2.0/3.0)*C1_ - C3_)*alpha*rho1*divU, epsilon_)
-      - fvm::Sp(C2_*alpha*rho1*epsilon_/k_, epsilon_)
-      + rho1*epsilonSource()
-      + fvOptions(alpha, rho1, epsilon_)
+        (C1_ - R)*alpha()*rho()*Cmu_*k_()*p0()
+      - fvm::SuSp(((2.0/3.0)*C1_ - C3_)*alpha()*rho()*divU, epsilon_)
+      - fvm::Sp(C2_*alpha()*rho()*epsilon_()/k_(), epsilon_)
+      // Modified code: Use the dimensioned source matrix without an extra rho factor.
+      + epsilonSource()
+      + fvOptions(alpha, rho, epsilon_)
     );
 
     epsEqn.ref().relax();
@@ -352,16 +352,21 @@ const surfaceScalarField& rhoPhi = U.db().objectRegistry::lookupObject<surfaceSc
 
     tmp<fvScalarMatrix> kEqn
     (
-        fvm::ddt(alpha, rho1, k_)
-      + fvm::div(rhoPhi, k_)
-      - fvm::laplacian(alpha*rho1*DkEff(), k_)
+        fvm::ddt(alpha, rho, k_)
+      + fvm::div(alphaRhoPhi, k_)
+      - fvm::laplacian(alpha*rho*DkEff(), k_)
      ==
-        alpha*rho1*G
-      - fvm::SuSp((2.0/3.0)*alpha*rho1*divU, k_)
-      - fvm::Sp(alpha*rho1*epsilon_/k_, k_)
- - fvm::Sp(nut*alphaBS_*N2*rho1/max(k_,this->kMin_),k_) // Buoyancy production term
-      + rho1*kSource()
-      + fvOptions(alpha, rho1, k_)
+        alpha()*rho()*G
+      - fvm::SuSp((2.0/3.0)*alpha()*rho()*divU, k_)
+      - fvm::Sp(alpha()*rho()*epsilon_()/k_(), k_)
+      - fvm::Sp
+        (
+            alpha()*rho()*nut()*alphaBS_*N2()/max(k_(), this->kMin_),
+            k_
+        )
+      // Modified code: Use the dimensioned source matrix without an extra rho factor.
+      + kSource()
+      + fvOptions(alpha, rho, k_)
     );
 
     kEqn.ref().relax();

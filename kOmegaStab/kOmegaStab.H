@@ -34,37 +34,37 @@ Description
     References:
     \verbatim
             Wilcox, D. C.,
-	"Turbulence Modeling for CFD"
+    "Turbulence Modeling for CFD"
         DCW Industries, Inc., La Canada,
         California, 1988.
-	
-	Burchard, H.
-	"Applied Turbulence modelling for Marine Waters"
-	Springer
-	2002
+
+    Burchard, H.
+    "Applied Turbulence modelling for Marine Waters"
+    Springer
+    2002
 
      Umlauf, L., Burchard, H. and Hutter, K.
-	"Extending the k-omega turbulence model towards oceanic applications"
-	Ocean Modelling. 5(3), 195-218
-	2003
+    "Extending the k-omega turbulence model towards oceanic applications"
+    Ocean Modelling. 5(3), 195-218
+    2003
 
-	Larsen, B.E. and Fuhrman, D.R.
-	On the over-production of turbulence beneath surface waves in RANS models
-	J. Fluid Mech.
-	2018 (accepted)
+    Larsen, B.E. and Fuhrman, D.R.
+    On the over-production of turbulence beneath surface waves in RANS models
+    J. Fluid Mech.
+    2018 (accepted)
     \endverbatim
 
     The default model coefficients are
     \verbatim
         kOmegaStabCoeffs
         {
-            Cmu         0.09;  // Equivalent to betaStar
-            alpha       0.52;
+            betaStar    0.09;
+            gamma       0.52;
             beta        0.072;
-            alphak      0.5;
+            alphaK      0.5;
             alphaOmega  0.5;
-alphaBS     1.36;
-	    lambda2     0.05;
+            alphaBS     1.36;
+            lambda2     0.05;
         }
     \endverbatim
 
@@ -78,8 +78,6 @@ SourceFiles
 
 #include "RASModel.H"
 #include "eddyViscosity.H"
-#include <map>
-#include "uniformDimensionedFields.H"
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
@@ -109,19 +107,25 @@ protected:
             dimensionedScalar gamma_;
             dimensionedScalar alphaK_;
             dimensionedScalar alphaOmega_;
-   dimensionedScalar alphaBS_;
+            dimensionedScalar alphaBS_;
             dimensionedScalar lambda2_;
             dimensionedScalar pOmegaSmall_;
 
 
         // Fields
-volScalarField pOmega_;
+            volScalarField pOmega_;
             volScalarField k_;
             volScalarField omega_;
-   uniformDimensionedVectorField gField_;
 
 
     // Protected Member Functions
+        // Add code: Share the same viscosity limiter for production and stress.
+        tmp<volScalarField> limitedNut
+        (
+            const volScalarField& p0,
+            const volScalarField& pOmega
+        ) const;
+
         virtual void correctNut();
 
 
@@ -201,27 +205,20 @@ public:
         }
 
         //- Return the turbulence kinetic energy dissipation rate
+        // Modified code: Follow v2606 field grouping without registering a derived field.
         virtual tmp<volScalarField> epsilon() const
         {
-            return tmp<volScalarField>
+            return volScalarField::New
             (
-                new volScalarField
-                (
-                    IOobject
-                    (
-                        "epsilon",
-                        this->mesh_.time().timeName(),
-                        this->mesh_
-                    ),
-                    Cmu_*k_*omega_,
-                    omega_.boundaryField().types()
-                )
+                IOobject::groupName("epsilon", this->alphaRhoPhi_.group()),
+                IOobject::NO_REGISTER,
+                Cmu_*k_*omega_
             );
         }
 
         //- Solve the turbulence equations and correct the turbulence viscosity
- virtual void correct();
-  
+        virtual void correct();
+
 
 
 };

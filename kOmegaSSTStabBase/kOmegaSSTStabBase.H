@@ -33,13 +33,13 @@ Stabilized k-omegaSST turbulence model for simulation of free-surface waves. Bui
 
     Turbulence model described in:
     \verbatim
-	
-	Menter, F., Esch, T.
+
+    Menter, F., Esch, T.
         "Elements of Industrial Heat Transfer Prediction"
         16th Brazilian Congress of Mechanical Engineering (COBEM),
         Nov. 2001
-		
-		  with updated coefficients from
+
+          with updated coefficients from
     \verbatim
         Menter, F. R., Kuntz, M., and Langtry, R. (2003).
         Ten Years of Industrial Experience with the SST Turbulence Model.
@@ -49,7 +49,7 @@ Stabilized k-omegaSST turbulence model for simulation of free-surface waves. Bui
 
     but with the consistent production terms from the 2001 paper as form in the
     2003 paper is a typo., see
-	 \verbatim
+     \verbatim
         http://turbmodels.larc.nasa.gov/sst.html
     \endverbatim
 
@@ -59,23 +59,23 @@ Stabilized k-omegaSST turbulence model for simulation of free-surface waves. Bui
         "Some Improvements in Menter’s k-omega-SST turbulence model"
         29th AIAA Fluid Dynamics Conference, AIAA-98-2554.
 
-	Burchard, H.
-	"Applied Turbulence modelling for Marine Waters"
-	Springer
-	2002
+    Burchard, H.
+    "Applied Turbulence modelling for Marine Waters"
+    Springer
+    2002
 
-       	Umlauf, L., Burchard, H. and Hutter, K.
-	"Extending the k-omega turbulence model towards oceanic applications"
-	Ocean Modelling. 5(3), 195-218
-	2003
+        Umlauf, L., Burchard, H. and Hutter, K.
+    "Extending the k-omega turbulence model towards oceanic applications"
+    Ocean Modelling. 5(3), 195-218
+    2003
 
-	Larsen, B.E. and Fuhrman, D.R.
-	On the over-production of turbulence beneath surface waves in RANS models
-	J. Fluid Mech.
-	2018 (accepted)
-	
-  
-   
+    Larsen, B.E. and Fuhrman, D.R.
+    On the over-production of turbulence beneath surface waves in RANS models
+    J. Fluid Mech.
+    2018 (accepted)
+
+
+
     \endverbatim
 
     Note that this implementation is written in terms of alpha diffusion
@@ -111,6 +111,8 @@ Stabilized k-omegaSST turbulence model for simulation of free-surface waves. Bui
             b1          1.0;
             c1          10.0;
             F3          no;
+            alphaBS     1.36;
+            lambda2     0.05;
         }
     \endverbatim
 
@@ -122,8 +124,6 @@ SourceFiles
 #ifndef kOmegaSSTStabBase_H
 #define kOmegaSSTStabBase_H
 
-#include <map>
-#include "uniformDimensionedFields.H"
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
@@ -172,7 +172,7 @@ protected:
 
             Switch F3_;
 
-  dimensionedScalar alphaBS_;
+            dimensionedScalar alphaBS_;
             dimensionedScalar lambda2_;
             dimensionedScalar pOmegaSmall_;
         // Fields
@@ -185,7 +185,6 @@ protected:
             volScalarField k_;
             volScalarField omega_;
 
-  uniformDimensionedVectorField gField_;
     // Protected Member Functions
 
         virtual tmp<volScalarField> F1(const volScalarField& CDkOmega) const;
@@ -239,10 +238,20 @@ protected:
             return blend(F1, gamma1_, gamma2_);
         }
 
-        virtual void correctNut
+        // Add code: Share the same viscosity limiter for production and stress.
+        tmp<volScalarField> limitedNut
         (
-            const volScalarField& S2,
-            const volScalarField& F2
+            const volScalarField& p0,
+            const volScalarField& pOmega,
+            const volScalarField& F23
+        ) const;
+
+        // Modified code: Reuse the strain and rotation invariants from correct().
+        void correctNut
+        (
+            const volScalarField& p0,
+            const volScalarField& pOmega,
+            const volScalarField& F23
         );
 
         virtual void correctNut();
@@ -334,21 +343,14 @@ public:
         }
 
         //- Return the turbulence kinetic energy dissipation rate
+        // Modified code: Follow v2606 field grouping without registering a derived field.
         virtual tmp<volScalarField> epsilon() const
         {
-              return tmp<volScalarField>
+            return volScalarField::New
             (
-                new volScalarField
-                (
-                    IOobject
-                    (
-                        "epsilon",
-                        this->mesh_.time().timeName(),
-                        this->mesh_
-                    ),
-                    betaStar_*k_*omega_,
-                    omega_.boundaryField().types()
-                )
+                IOobject::groupName("epsilon", this->alphaRhoPhi_.group()),
+                IOobject::NO_REGISTER,
+                betaStar_*k_*omega_
             );
         }
 

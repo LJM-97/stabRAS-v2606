@@ -30,3 +30,7 @@
 *.exe
 *.out
 *.app
+
+# OpenFOAM build products
+lnInclude/
+Make/linux*/

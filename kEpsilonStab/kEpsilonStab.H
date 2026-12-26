@@ -29,7 +29,7 @@ Group
 
 Description
  Stabilized k-epsilon turbulence model for simulation of free-surface waves. Builds on the turbulence model by Launder and Sharma (1974), includes a buoyancy production term see e.g. Umlauf et al. (2003) or Burchard (2002) and is stabilized for usage in "potential flow" regions according to Larsen and Fuhrman (2018)
-   
+
 
 
 
@@ -44,26 +44,26 @@ Description
             Computer methods in applied mechanics and engineering,
             3(2), 269-289.
 
-			        Launder, B.E. and Sharma, B.I.,
-	"Application of the energy-dissipation model or turbulence to the calculation of flow near a spinning disc"
-	Lett. Heat Mass Transfer 1 (2), 131-137
-	1974
-	
-	Burchard, H.
-	"Applied Turbulence modelling for Marine Waters"
-	Springer
-	2002
+                    Launder, B.E. and Sharma, B.I.,
+    "Application of the energy-dissipation model or turbulence to the calculation of flow near a spinning disc"
+    Lett. Heat Mass Transfer 1 (2), 131-137
+    1974
 
-       	Umlauf, L., Burchard, H. and Hutter, K.
-	"Extending the k-omega turbulence model towards oceanic applications"
-	Ocean Modelling. 5(3), 195-218
-	2003
+    Burchard, H.
+    "Applied Turbulence modelling for Marine Waters"
+    Springer
+    2002
 
-	Larsen, B.E. and Fuhrman, D.R.
-	On the over-production of turbulence beneath surface waves in RANS models
-	J. Fluid Mech.
-	2018 (accepted)
-			
+        Umlauf, L., Burchard, H. and Hutter, K.
+    "Extending the k-omega turbulence model towards oceanic applications"
+    Ocean Modelling. 5(3), 195-218
+    2003
+
+    Larsen, B.E. and Fuhrman, D.R.
+    On the over-production of turbulence beneath surface waves in RANS models
+    J. Fluid Mech.
+    2018 (accepted)
+
         For the RDT-based compression term:
             El Tahry, S. H. (1983).
             k-epsilon equation for compressible reciprocating engine flows.
@@ -80,8 +80,8 @@ Description
             C3          -0.33;
             sigmak      1.0;
             sigmaEps    1.3;
-			alphaBS     1.36;
-			lambda2     0.05;
+            alphaBS     1.36;
+            lambda2     0.05;
         }
     \endverbatim
 
@@ -95,8 +95,6 @@ SourceFiles
 
 #include "RASModel.H"
 #include "eddyViscosity.H"
-#include <map>
-#include "uniformDimensionedFields.H"
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
@@ -133,17 +131,23 @@ protected:
             dimensionedScalar C3_;
             dimensionedScalar sigmak_;
             dimensionedScalar sigmaEps_;
-			dimensionedScalar alphaBS_;
+            dimensionedScalar alphaBS_;
             dimensionedScalar lambda2_;
             dimensionedScalar pOmegaSmall_;
         // Fields
 
             volScalarField k_;
             volScalarField epsilon_;
-			uniformDimensionedVectorField gField_;
 
 
     // Protected Member Functions
+
+        // Add code: Share the same viscosity limiter for production and stress.
+        tmp<volScalarField> limitedNut
+        (
+            const volScalarField& p0,
+            const volScalarField& pOmega
+        ) const;
 
         virtual void correctNut();
         virtual tmp<fvScalarMatrix> kSource() const;
@@ -201,6 +205,7 @@ public:
         }
 
         //- Return the effective diffusivity for epsilon
+        // Modified code: Use sigmaEps for epsilon diffusion, independent of sigmak.
         tmp<volScalarField> DepsilonEff() const
         {
             return tmp<volScalarField>
@@ -208,7 +213,7 @@ public:
                 new volScalarField
                 (
                     "DepsilonEff",
-                    ((Cmu_*sqr(this->k())/this->epsilon())/sigmak_ + this->nu())
+                    Cmu_*sqr(k_)/(sigmaEps_*epsilon_) + this->nu()
                 )
             );
         }
@@ -223,6 +228,17 @@ public:
         virtual tmp<volScalarField> epsilon() const
         {
             return epsilon_;
+        }
+
+        // Modified code: Return an unregistered frequency, including at zero-k walls.
+        virtual tmp<volScalarField> omega() const
+        {
+            return volScalarField::New
+            (
+                IOobject::groupName("omega", this->alphaRhoPhi_.group()),
+                IOobject::NO_REGISTER,
+                epsilon_/(Cmu_*max(k_, this->kMin_))
+            );
         }
 
         //- Solve the turbulence equations and correct the turbulence viscosity

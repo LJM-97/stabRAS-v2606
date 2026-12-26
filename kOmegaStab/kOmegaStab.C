@@ -26,6 +26,7 @@ License
 #include "kOmegaStab.H"
 #include "fvOptions.H"
 #include "bound.H"
+#include "stabRASFields.H"
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
@@ -36,10 +37,29 @@ namespace RASModels
 
 // * * * * * * * * * * * * Protected Member Functions  * * * * * * * * * * * //
 
+// Add code: Larsen and Fuhrman (2018), with the original model constants.
+template<class BasicTurbulenceModel>
+tmp<volScalarField> kOmegaStab<BasicTurbulenceModel>::limitedNut
+(
+    const volScalarField& p0,
+    const volScalarField& pOmega
+) const
+{
+    return k_/max
+    (
+        omega_,
+        omega_*(lambda2_*beta_/(Cmu_*gamma_)*p0/(pOmega + pOmegaSmall_))
+    );
+}
+
+
+// Modified code: Apply the common limiter before wall and fvOptions corrections.
 template<class BasicTurbulenceModel>
 void kOmegaStab<BasicTurbulenceModel>::correctNut()
 {
-  this->nut_ = k_/max(omega_,lambda2_*beta_/(Cmu_*gamma_)*2.0*magSqr(symm(fvc::grad(this->U_)))/(2.0*magSqr(skew(fvc::grad(this->U_)))+pOmegaSmall_)*omega_); //nut as suggested by Larsen and (Fuhrman 2018)
+    const tmp<volTensorField> gradU = fvc::grad(this->U_);
+    pOmega_ = 2*magSqr(skew(gradU()));
+    this->nut_ = limitedNut(2*magSqr(symm(gradU())), pOmega_);
     this->nut_.correctBoundaryConditions();
     fv::options::New(this->mesh_).correct(this->nut_);
 
@@ -49,6 +69,7 @@ void kOmegaStab<BasicTurbulenceModel>::correctNut()
 
 // * * * * * * * * * * * * * * * * Constructors  * * * * * * * * * * * * * * //
 
+// Modified code: Use v2606 dictionary access and flux-based field groups.
 template<class BasicTurbulenceModel>
 kOmegaStab<BasicTurbulenceModel>::kOmegaStab
 (
@@ -76,7 +97,7 @@ kOmegaStab<BasicTurbulenceModel>::kOmegaStab
 
     Cmu_
     (
-        dimensioned<scalar>::lookupOrAddToDict
+        dimensioned<scalar>::getOrAddToDict
         (
             "betaStar",
             this->coeffDict_,
@@ -85,7 +106,7 @@ kOmegaStab<BasicTurbulenceModel>::kOmegaStab
     ),
     beta_
     (
-        dimensioned<scalar>::lookupOrAddToDict
+        dimensioned<scalar>::getOrAddToDict
         (
             "beta",
             this->coeffDict_,
@@ -94,7 +115,7 @@ kOmegaStab<BasicTurbulenceModel>::kOmegaStab
     ),
     gamma_
     (
-        dimensioned<scalar>::lookupOrAddToDict
+        dimensioned<scalar>::getOrAddToDict
         (
             "gamma",
             this->coeffDict_,
@@ -103,7 +124,7 @@ kOmegaStab<BasicTurbulenceModel>::kOmegaStab
     ),
     alphaK_
     (
-        dimensioned<scalar>::lookupOrAddToDict
+        dimensioned<scalar>::getOrAddToDict
         (
             "alphaK",
             this->coeffDict_,
@@ -112,16 +133,16 @@ kOmegaStab<BasicTurbulenceModel>::kOmegaStab
     ),
     alphaOmega_
     (
-        dimensioned<scalar>::lookupOrAddToDict
+        dimensioned<scalar>::getOrAddToDict
         (
             "alphaOmega",
             this->coeffDict_,
             0.5
         )
     ),
-    alphaBS_ //Coefficient for the buoyancy production
+    alphaBS_ // Buoyancy production coefficient
     (
-        dimensioned<scalar>::lookupOrAddToDict
+        dimensioned<scalar>::getOrAddToDict
         (
             "alphaBS",
             this->coeffDict_,
@@ -130,7 +151,7 @@ kOmegaStab<BasicTurbulenceModel>::kOmegaStab
     ),
     lambda2_ //New limiter suggested by Larsen and Fuhrman (2018)
     (
-        dimensioned<scalar>::lookupOrAddToDict
+        dimensioned<scalar>::getOrAddToDict
         (
             "lambda2",
             this->coeffDict_,
@@ -138,26 +159,25 @@ kOmegaStab<BasicTurbulenceModel>::kOmegaStab
         )
     ),
     pOmegaSmall_("pOmegaSmall", dimless/(dimTime*dimTime), SMALL),
-pOmega_
-(
-            IOobject
-            (
-                    "pOmega",
-                   this-> runTime_.timeName(),
-                   this-> mesh_,
-                    IOobject::NO_READ,
-                    IOobject::AUTO_WRITE
-            ),
+    pOmega_
+    (
+        IOobject
+        (
+            IOobject::groupName("pOmega", alphaRhoPhi.group()),
+            this->runTime_.timeName(),
             this->mesh_,
-	    dimensionedScalar("dime",dimensionSet(0, 0, 0, 0, 0), 1.0) 
+            IOobject::NO_READ,
+            IOobject::AUTO_WRITE
+        ),
+        this->mesh_,
+        dimensionedScalar("zero", dimless/sqr(dimTime), 0)
     ),
-
 
     k_
     (
         IOobject
         (
-            IOobject::groupName("k", U.group()),
+            IOobject::groupName("k", alphaRhoPhi.group()),
             this->runTime_.timeName(),
             this->mesh_,
             IOobject::MUST_READ,
@@ -169,25 +189,14 @@ pOmega_
     (
         IOobject
         (
-            IOobject::groupName("omega", U.group()),
+            IOobject::groupName("omega", alphaRhoPhi.group()),
             this->runTime_.timeName(),
             this->mesh_,
             IOobject::MUST_READ,
             IOobject::AUTO_WRITE
         ),
         this->mesh_
-     ),
-    gField_ //Needed for the buoyancy production term
-(
-IOobject
-(
-"g",
-this->db().time().constant(),
-this->db(),
-IOobject::MUST_READ,
-IOobject::NO_WRITE
-)
- )
+    )
 {
     bound(k_, this->kMin_);
     bound(omega_, this->omegaMin_);
@@ -201,6 +210,7 @@ IOobject::NO_WRITE
 
 // * * * * * * * * * * * * * * * Member Functions  * * * * * * * * * * * * * //
 
+// Modified code: Reload the stabilization coefficients with the RAS dictionary.
 template<class BasicTurbulenceModel>
 bool kOmegaStab<BasicTurbulenceModel>::read()
 {
@@ -211,8 +221,8 @@ bool kOmegaStab<BasicTurbulenceModel>::read()
         gamma_.readIfPresent(this->coeffDict());
         alphaK_.readIfPresent(this->coeffDict());
         alphaOmega_.readIfPresent(this->coeffDict());
-	alphaBS_.readIfPresent(this->coeffDict());
-	lambda2_.readIfPresent(this->coeffDict());
+        alphaBS_.readIfPresent(this->coeffDict());
+        lambda2_.readIfPresent(this->coeffDict());
 
         return true;
     }
@@ -223,6 +233,7 @@ bool kOmegaStab<BasicTurbulenceModel>::read()
 }
 
 
+// Modified code: Use v2606 coupled boundaries and one consistent production viscosity.
 template<class BasicTurbulenceModel>
 void kOmegaStab<BasicTurbulenceModel>::correct()
 {
@@ -233,60 +244,48 @@ void kOmegaStab<BasicTurbulenceModel>::correct()
 
 
     // Local references
+    // Modified code: Use the turbulence wrapper density and flux so uniform and
+    // variable-density registrations keep their native source dimensions.
     const alphaField& alpha = this->alpha_;
-  const volVectorField& U = this->U_;
-    const volScalarField& rho1 = U.db().objectRegistry::lookupObject<volScalarField>("rho");
-    //    const rhoField& rho = this->rho_;
-    //  const surfaceScalarField& alphaRhoPhi = this->alphaRhoPhi_;
-const surfaceScalarField& rhoPhi = U.db().objectRegistry::lookupObject<surfaceScalarField>("rhoPhi");
-
-// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
-// Include density and buoyancy production term. Implemented by Bjarke Eltard Larsen 18-07-2018
-
-    // Calculate the Brunt-Vaisala frequency
- volScalarField N2 = gField_&fvc::grad(rho1)/rho1;
-
-// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
-// Calculate eddy viscosity using the stabilizing approach described in Larsen and Fuhrman (2018)
-
- volScalarField p0 = 2.0*magSqr(symm(fvc::grad(U))); // 2S_ij S_ij
- volScalarField pOmega= 2.0*magSqr(skew(fvc::grad(U))); // 2 Omega_ij Omega_ij
-
- volScalarField omegaTilde2 = max (omega_+this->omegaMin_, lambda2_*(beta_/(Cmu_*gamma_))*p0*omega_/(pOmega+pOmegaSmall_));
-
-  volScalarField nut = k_/omegaTilde2;
-
-
-// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
-
+    const rhoField& rho = this->rho_;
+    const surfaceScalarField& alphaRhoPhi = this->alphaRhoPhi_;
+    const volVectorField& U = this->U_;
     fv::options& fvOptions(fv::options::New(this->mesh_));
 
     eddyViscosity<RASModel<BasicTurbulenceModel>>::correct();
 
-    volScalarField divU(fvc::div(fvc::absolute(this->phi(), U)));
+    const volScalarField N2(stabRAS::buoyancyFrequencySqr(this->mesh_, alphaBS_));
+    const volScalarField::Internal divU
+    (
+        fvc::div(fvc::absolute(this->phi(), U))().v()
+    );
 
     tmp<volTensorField> tgradU = fvc::grad(U);
-    volScalarField G
+    const volScalarField p0(2*magSqr(symm(tgradU())));
+    pOmega_ = 2*magSqr(skew(tgradU()));
+    const volScalarField nut(limitedNut(p0, pOmega_));
+    const volScalarField::Internal GbyNu
     (
-        this->GName(),
-        nut*(tgradU() && dev(twoSymm(tgradU())))
+        tgradU().v() && devTwoSymm(tgradU().v())
     );
+    volScalarField::Internal G(this->GName(), nut.v()*GbyNu);
     tgradU.clear();
 
     // Update omega and G at the wall
     omega_.boundaryFieldRef().updateCoeffs();
+    omega_.boundaryFieldRef().template evaluateCoupled<coupledFvPatch>();
 
     // Turbulence specific dissipation rate equation
     tmp<fvScalarMatrix> omegaEqn
     (
-        fvm::ddt(alpha, rho1, omega_)
-      + fvm::div(rhoPhi, omega_)
-      - fvm::laplacian(alpha*rho1*DomegaEff(), omega_)
+        fvm::ddt(alpha, rho, omega_)
+      + fvm::div(alphaRhoPhi, omega_)
+      - fvm::laplacian(alpha*rho*DomegaEff(), omega_)
      ==
-        gamma_*alpha*rho1*p0
-	   - fvm::SuSp(((2.0/3.0)*gamma_)*alpha*rho1*divU, omega_)
-      - fvm::Sp(beta_*alpha*rho1*omega_, omega_)
-      + fvOptions(alpha, rho1, omega_)
+        gamma_*alpha()*rho()*p0()
+      - fvm::SuSp(((2.0/3.0)*gamma_)*alpha()*rho()*divU, omega_)
+      - fvm::Sp(beta_*alpha()*rho()*omega_(), omega_)
+      + fvOptions(alpha, rho, omega_)
     );
 
     omegaEqn.ref().relax();
@@ -300,15 +299,19 @@ const surfaceScalarField& rhoPhi = U.db().objectRegistry::lookupObject<surfaceSc
     // Turbulent kinetic energy equation
     tmp<fvScalarMatrix> kEqn
     (
-        fvm::ddt(alpha, rho1, k_)
-      + fvm::div(rhoPhi, k_)
-      - fvm::laplacian(alpha*rho1*DkEff(), k_)
+        fvm::ddt(alpha, rho, k_)
+      + fvm::div(alphaRhoPhi, k_)
+      - fvm::laplacian(alpha*rho*DkEff(), k_)
      ==
-        alpha*rho1*G
-	   - fvm::SuSp((2.0/3.0)*alpha*rho1*divU, k_) 
-      - fvm::Sp(Cmu_*alpha*rho1*omega_, k_)
- - fvm::Sp(nut*alphaBS_*N2*rho1/max(k_,this->kMin_),k_) // Buoyancy production term
-      + fvOptions(alpha, rho1, k_)
+        alpha()*rho()*G
+      - fvm::SuSp((2.0/3.0)*alpha()*rho()*divU, k_)
+      - fvm::Sp(Cmu_*alpha()*rho()*omega_(), k_)
+      - fvm::Sp
+        (
+            alpha()*rho()*nut()*alphaBS_*N2()/max(k_(), this->kMin_),
+            k_
+        )
+      + fvOptions(alpha, rho, k_)
     );
 
     kEqn.ref().relax();
@@ -318,7 +321,7 @@ const surfaceScalarField& rhoPhi = U.db().objectRegistry::lookupObject<surfaceSc
     bound(k_, this->kMin_);
 
 
-     correctNut();
+    correctNut();
 }
 
 
